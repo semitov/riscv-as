@@ -1152,6 +1152,23 @@ static assembler_error process_segment_bss(assembler_ctx *ctx, char *line, size_
 	return err;
 }
 
+// Returns true only if the line is a segment switch (.text, .data or .bss).
+// Other lines starting with a dot, like ".byte 1, 2", are data directives.
+static bool is_segment_directive(const char *line) {
+	if (line == NULL || line[0] != '.') {
+		return false;
+	}
+	const char *name = line + 1;
+	size_t len = strcspn(name, " \t");
+
+	if (((len == strlen("data")) && (strncmp(name, "data", len) == 0)) ||
+		((len == strlen("text")) && (strncmp(name, "text", len) == 0)) ||
+		((len == strlen("bss")) && (strncmp(name, "bss", len) == 0))) {
+		return true;
+	}
+	return false;
+}
+
 static assembler_error process_assembly_line(assembler_ctx *ctx, char *segment_name, char *line, size_t *text_offset,
 											 size_t *data_offset, size_t *bss_offset) {
 	if (!segment_name || segment_name[0] == '\0' || strcmp(segment_name, "text") == 0) {
@@ -1195,9 +1212,8 @@ assembler_error assemble_file(const char *filename, assembler_ctx *ctx) {
 			continue;
 		}
 
-		if (line[0] == '.') {
-			// If line starts with a dot then is a segment
-			// assign it to segment and go to the next line
+		if (is_segment_directive(line)) {
+			// If the line is a segment switch (.text, .data, .bss), remember it and go to the next line
 			snprintf(segment, sizeof(segment), "%s", line + 1);
 			continue;
 		}
@@ -1243,7 +1259,8 @@ assembler_error scan_labels(const char *filename, assembler_ctx *ctx) {
 			continue;
 		}
 
-		if (trimmed[0] == '.') {
+		if (is_segment_directive(trimmed)) {
+			// If the line is a segment switch (.text, .data, .bss), remember it and go to the next line
 			snprintf(segment, sizeof(segment), "%s", trimmed + 1);
 			continue;
 		}
