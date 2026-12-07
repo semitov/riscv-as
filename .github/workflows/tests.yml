@@ -1,0 +1,41 @@
+name: Test Suite
+
+on:
+  push:
+    branches:
+      - feature/tdd
+  pull_request:
+    branches:
+      - main
+      - dev
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential meson ninja-build gperf ruby clang-format
+
+      - name: Configure Meson
+        run: |
+          if [ ! -f subprojects/unity/meson.build ]; then
+            rm -rf subprojects/unity
+          fi
+          meson setup build
+
+      - name: Compile
+        run: meson compile -C build
+
+      - name: Run tests
+        run: meson test -C build --print-errorlogs
+
+      - name: Check code formatting
+        run: |
+          ninja -C build format
+          git diff --ignore-submodules --exit-code

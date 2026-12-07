@@ -34,12 +34,6 @@
 #include "littlefs.h"
 #endif
 
-typedef struct pseudo_expansion {
-	const instruction *instructions[2];
-	char lines[2][LINE_BUF_LEN];
-	size_t count;
-} pseudo_expansion;
-
 static void pseudo_expansion_reset(pseudo_expansion *expansion) {
 	if (!expansion) {
 		return;
@@ -215,8 +209,8 @@ static assembler_error expand_snez_instr(char *rs2, char *rd, char *line, size_t
 	return pseudo_expansion_add(out_expansion, sltu, line);
 }
 
-static assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr, const char *lineBuf,
-										   uint32_t current_pc, pseudo_expansion *out_expansion) {
+assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr, const char *lineBuf,
+									uint32_t current_pc, pseudo_expansion *out_expansion) {
 	if (!instr || !lineBuf || !out_expansion) {
 		return ASSEMBLER_PARSE_ERROR;
 	}

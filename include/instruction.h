@@ -121,6 +121,12 @@ typedef struct assembler_ctx {
 	uint32_t base_vaddr;
 } assembler_ctx;
 
+typedef struct pseudo_expansion {
+	const instruction *instructions[2];
+	char lines[2][LINE_BUF_LEN];
+	size_t count;
+} pseudo_expansion;
+
 /* the following signatures are listed here to be exposed to unit tests */
 assembler_error handle_r_type_instr(const instruction *instr, char *rs1, uint8_t *rs1_val, char *rs2,
 										   uint8_t *rs2_val, char *rd, uint8_t *rd_val, int32_t *res);
@@ -132,6 +138,8 @@ assembler_error handle_b_type_instr(const instruction *instr, char *rs1, uint8_t
 										   uint8_t *rs2_val, int32_t imm, int32_t *res);
 assembler_error handle_u_type_instr(const instruction *instr, char *rd, uint8_t *rd_val, int32_t imm,
 										   int32_t *res);
+assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr, const char *lineBuf,
+									uint32_t current_pc, pseudo_expansion *out_expansion);
 assembler_error encode(const instruction *instr, const char *lineBuf, const char *name, int32_t *out_encoded);
 
 /**
