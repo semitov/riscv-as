@@ -122,9 +122,9 @@ typedef struct assembler_ctx {
 } assembler_ctx;
 
 typedef struct pseudo_expansion {
-	const instruction *instructions[2];
-	char lines[2][LINE_BUF_LEN];
-	size_t count;
+  const instruction *instructions[2];
+  char lines[2][LINE_BUF_LEN];
+  size_t count;
 } pseudo_expansion;
 
 /* the following signatures are listed here to be exposed to unit tests */
@@ -140,7 +140,7 @@ assembler_error handle_u_type_instr(const instruction *instr, char *rd, uint8_t 
 										   int32_t *res);
 assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr, const char *lineBuf,
 									uint32_t current_pc, pseudo_expansion *out_expansion);
-assembler_error encode(const instruction *instr, const char *lineBuf, const char *name, int32_t *out_encoded);
+assembler_error encode(assembler_ctx *ctx, const instruction *instr, const char *lineBuf, const char *name, int32_t *out_encoded);
 
 /**
  * @brief Assemble the file.

@@ -1,9 +1,13 @@
 #include "error.h"
 #include "instruction.h"
 #include "unity.h"
+#include <string.h>
+
 static instruction instr;
+static assembler_ctx ctx;
 
 void setUp(void){
+	memset(&ctx, 0, sizeof(ctx));
 	instr.name = "addi";
 	instr.opcode = 0x13;
 	instr.funct3 = 0x0;
@@ -47,6 +51,6 @@ void test_handle_i_type_should_fail(void){
 	rs2 = "a2";
 	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_REGISTER, handle_i_type_instr(&instr, rs1, &rs1_val, good_imm, rs2, &rs2_val, &res));
 	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_REGISTER, handle_i_type_instr(&instr, rs2, &rs2_val, good_imm, rs1, &rs1_val, &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "addi x1, x2, 2048", "addi", &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "addi x1, x2, -2049", "addi", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "addi x1, x2, 2048", "addi", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "addi x1, x2, -2049", "addi", &res));
 }

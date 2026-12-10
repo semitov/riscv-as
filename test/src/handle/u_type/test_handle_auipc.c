@@ -1,9 +1,13 @@
 #include "error.h"
 #include "instruction.h"
 #include "unity.h"
+#include <string.h>
+
 static instruction instr;
+static assembler_ctx ctx;
 
 void setUp(void){
+	memset(&ctx, 0, sizeof(ctx));
 	instr.name = "auipc";
 	instr.opcode = 0x17;
 	instr.funct3 = 0x0;
@@ -43,6 +47,6 @@ void test_handle_u_type_should_fail(void){
 	good_imm = 0x123;
 	rd = "x32";
 	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_REGISTER, handle_u_type_instr(&instr, rd, &rd_val, good_imm, &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "auipc x1, 1048576", "auipc", &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "auipc x1, -524289", "auipc", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "auipc x1, 1048576", "auipc", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "auipc x1, -524289", "auipc", &res));
 }

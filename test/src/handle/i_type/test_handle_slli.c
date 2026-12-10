@@ -1,9 +1,13 @@
 #include "error.h"
 #include "instruction.h"
 #include "unity.h"
+#include <string.h>
+
 static instruction instr;
+static assembler_ctx ctx;
 
 void setUp(void){
+	memset(&ctx, 0, sizeof(ctx));
 	instr.name = "slli";
 	instr.opcode = 0x13;
 	instr.funct3 = 0x1;
@@ -27,7 +31,7 @@ void test_handle_i_type_registers(void){
 		"s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"};
 	for(size_t i = 0; i < 32; i++){
 		for(size_t j = 0; j < 32; j++){
-			for(int32_t k = -2048; k < 2048; k += 128){
+			for(int32_t k = 0; k < 32; k += 1){
 				TEST_ASSERT_EQUAL( 0 ,handle_i_type_instr(&instr, registers[i], &rs1_val, k, registers[j], &rd_val, &res));
 				TEST_ASSERT_EQUAL( ASSEMBLE_I_TYPE(ptr, rs1_val, k, rd_val), res);
 
@@ -47,6 +51,6 @@ void test_handle_i_type_should_fail(void){
 	rd = "a2";
 	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_REGISTER, handle_i_type_instr(&instr, rs1, &rs1_val, good_imm, rd, &rd_val, &res));
 	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_REGISTER, handle_i_type_instr(&instr, rd, &rd_val, good_imm, rs1, &rs1_val, &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "slli x1, x2, 2048", "slli", &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "slli x1, x2, -2049", "slli", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "slli x1, x2, -1", "slli", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "slli x1, x2, 32", "slli", &res));
 }

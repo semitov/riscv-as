@@ -26,5 +26,4 @@ void test_handle_p_type_should_fail(void){
 	TEST_ASSERT_EQUAL(ASSEMBLER_PARSE_ERROR, expand_pseudo_instr(&ctx, NULL, "ret", 0, &expansion));
 	TEST_ASSERT_EQUAL(ASSEMBLER_PARSE_ERROR, expand_pseudo_instr(&ctx, &instr, NULL, 0, &expansion));
 	TEST_ASSERT_EQUAL(ASSEMBLER_PARSE_ERROR, expand_pseudo_instr(&ctx, &instr, "ret", 0, NULL));
-	TEST_ASSERT_EQUAL(ASSEMBLER_JUMP_NOT_IMPLEMENTED, expand_pseudo_instr(&ctx, &instr, "ret", 0, &expansion));
 }

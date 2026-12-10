@@ -1,9 +1,13 @@
 #include "error.h"
 #include "instruction.h"
 #include "unity.h"
+#include <string.h>
+
 static instruction instr;
+static assembler_ctx ctx;
 
 void setUp(void){
+	memset(&ctx, 0, sizeof(ctx));
 	instr.name = "bgeu";
 	instr.opcode = 0x63;
 	instr.funct3 = 0x7;
@@ -47,7 +51,7 @@ void test_handle_b_type_should_fail(void){
 	rs2 = "a2";
 	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_REGISTER, handle_b_type_instr(&instr, rs1, &rs1_val, rs2, &rs2_val, good_imm, &res));
 	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_REGISTER, handle_b_type_instr(&instr, rs2, &rs2_val, rs1, &rs1_val, good_imm, &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "bgeu x1, x2, 4096", "bgeu", &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "bgeu x1, x2, -4098", "bgeu", &res));
-	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&instr, "bgeu x1, x2, 3", "bgeu", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "bgeu x1, x2, 4096", "bgeu", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "bgeu x1, x2, -4098", "bgeu", &res));
+	TEST_ASSERT_EQUAL( ASSEMBLER_INVALID_IMMEDIATE, encode(&ctx, &instr, "bgeu x1, x2, 3", "bgeu", &res));
 }

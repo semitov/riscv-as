@@ -34,6 +34,24 @@
 #include "littlefs.h"
 #endif
 
+int32_t resolve_address(assembler_ctx *ctx, const instruction *instr, char symbol_name[NAME_LEN]) {
+	int32_t address;
+
+	if (strchr("0123456789", symbol_name[0]) == 0) {
+		uint32_t data_vaddr = get_data_vaddr(ctx, ctx->base_vaddr);
+		uint32_t symbol_offset;
+		if (!symtable_lookup(&ctx->table, instr->name, &symbol_offset)) {
+			return ASSEMBLER_SYM_NOT_FOUND;
+		}
+		address = data_vaddr + symbol_offset;
+	} else {
+		char *end;
+		address = strtoul(symbol_name, &end, 10);
+	}
+
+	return address;
+}
+
 static void pseudo_expansion_reset(pseudo_expansion *expansion) {
 	if (!expansion) {
 		return;
@@ -209,6 +227,42 @@ static assembler_error expand_snez_instr(char *rs2, char *rd, char *line, size_t
 	return pseudo_expansion_add(out_expansion, sltu, line);
 }
 
+static assembler_error expand_ret_instr(char *ra, char *line, size_t len, pseudo_expansion *out_expansion) {
+	// ret is implemented with 'jalr x0, ra, 0'
+	const instruction *jalr = find_instruction("jalr", strlen("jalr"));
+	if (!jalr) {
+		return ASSEMBLER_UNKNOWN_INSTRUCTION;
+	}
+	snprintf(line, len, "jalr zero, %s, zero", ra);
+
+	return pseudo_expansion_add(out_expansion, jalr, line);
+}
+
+static assembler_error expand_j_instr(int64_t symbol_addr, int32_t current_pc, char *line, size_t len,
+									  pseudo_expansion *out_expansion) {
+	// j is implemented with 'jal x0, offset'
+	int32_t offset = (int32_t)(symbol_addr - current_pc);
+
+	const instruction *jal = find_instruction("jal", strlen("jal"));
+	if (!jal) {
+		return ASSEMBLER_UNKNOWN_INSTRUCTION;
+	}
+	snprintf(line, len, "jal zero, %d", offset);
+
+	return pseudo_expansion_add(out_expansion, jal, line);
+}
+
+static assembler_error expand_jr_instr(char *rs1, char *line, size_t len, pseudo_expansion *out_expansion) {
+	// jr is implemented with 'jalr x0, rs1, 0'
+	const instruction *jalr = find_instruction("jalr", strlen("jalr"));
+	if (!jalr) {
+		return ASSEMBLER_UNKNOWN_INSTRUCTION;
+	}
+	snprintf(line, len, "jalr zero, %s, zero", rs1);
+
+	return pseudo_expansion_add(out_expansion, jalr, line);
+}
+
 assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr, const char *lineBuf,
 									uint32_t current_pc, pseudo_expansion *out_expansion) {
 	if (!instr || !lineBuf || !out_expansion) {
@@ -216,6 +270,7 @@ assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr
 	}
 	pseudo_expansion_reset(out_expansion);
 
+	char ra[REGISTER_LEN] = {0};
 	char rd[REGISTER_LEN] = {0};
 	char rs1[REGISTER_LEN] = {0};
 	char rs2[REGISTER_LEN] = {0};
@@ -236,22 +291,14 @@ assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr
 	if (strcmp(instr->name, "la") == 0) {
 		char symbol_name[NAME_LEN] = {0};
 
-		if (sscanf(lineBuf, "%*s %4[^,], %s", rd, symbol_name) != 2) {
+		if (sscanf(lineBuf, "%*s %4[^,], %63s", rd, symbol_name) != 2) {
 			log_msg(LOG_ERROR, "Failed to parse la: %s", lineBuf);
 			return ASSEMBLER_PARSE_ERROR;
 		}
 
-		// @TODO: check type, a label can be a variable in the data segment or an address for jump
-		// right now it works only with variables
-		uint32_t data_vaddr = get_data_vaddr(ctx, ctx->base_vaddr);
-		uint32_t symbol_offset;
-		if (!symtable_lookup(&ctx->table, symbol_name, &symbol_offset)) {
-			return ASSEMBLER_SYM_NOT_FOUND;
-		}
+		int64_t address = resolve_address(ctx, instr, symbol_name);
 
-		uint32_t symbol_address = data_vaddr + symbol_offset;
-
-		return expand_la_instr(rd, symbol_address, current_pc, line, LINE_BUF_LEN, out_expansion);
+		return expand_la_instr(rd, address, current_pc, line, LINE_BUF_LEN, out_expansion);
 	}
 
 	if (strcmp(instr->name, "mv") == 0) {
@@ -286,10 +333,28 @@ assembler_error expand_pseudo_instr(assembler_ctx *ctx, const instruction *instr
 	}
 
 	if (strcmp(instr->name, "ret") == 0) {
-		// jump is not implemented yet
-		log_msg(LOG_ERROR, "RET requires jalr whis is not implemented yet: %s", instr->name);
+		return expand_ret_instr(ra, line, LINE_BUF_LEN, out_expansion);
+	}
 
-		return ASSEMBLER_JUMP_NOT_IMPLEMENTED;
+	if (strcmp(instr->name, "j") == 0) {
+		char symbol_name[NAME_LEN] = {0};
+		if (sscanf(lineBuf, "%*s %4s", symbol_name) != 1) {
+			log_msg(LOG_ERROR, "Failed to parse j: %s", lineBuf);
+			return ASSEMBLER_PARSE_ERROR;
+		}
+
+		int64_t address = resolve_address(ctx, instr, symbol_name);
+
+		return expand_j_instr(address, current_pc, line, LINE_BUF_LEN, out_expansion);
+	}
+
+	if (strcmp(instr->name, "jr") == 0) {
+		if (sscanf(lineBuf, "%*s %4s", rs1) != 1) {
+			log_msg(LOG_ERROR, "Failed to parse jr: %s", lineBuf);
+			return ASSEMBLER_PARSE_ERROR;
+		}
+
+		return expand_jr_instr(rs1, line, LINE_BUF_LEN, out_expansion);
 	}
 
 	if (strcmp(instr->name, "seqz") == 0) {
@@ -465,9 +530,14 @@ assembler_error handle_i_type_instr(const instruction *instr, char *rs1, uint8_t
 	if (err != ASSEMBLER_OK) {
 		return err;
 	}
-
 	*res = ASSEMBLE_I_TYPE(instr, *rs1_val, imm, *rd_val);
-
+	if(instr->funct7 != 0){
+	    if (imm < 0 || imm > 31) {
+            log_msg(LOG_ERROR, "Shift amount out of range %d", imm);
+            return ASSEMBLER_INVALID_IMMEDIATE;
+		}
+	    *res =  (*res & 0x1ffffff) | (instr->funct7 << 25);
+	}
 	return err;
 }
 
@@ -531,7 +601,9 @@ assembler_error handle_j_type_instr(const instruction *instr, char *rd, uint8_t 
 	return err;
 }
 
-assembler_error encode(const instruction *instr, const char *lineBuf, const char *name, int32_t *out_encoded) {
+
+assembler_error encode(assembler_ctx *ctx, const instruction *instr, const char *lineBuf, const char *name,
+							  int32_t *out_encoded) {
 	if (!instr || !lineBuf || !name || !out_encoded) {
 		return ASSEMBLER_PARSE_ERROR;
 	}
@@ -540,6 +612,7 @@ assembler_error encode(const instruction *instr, const char *lineBuf, const char
 	char rs1[REGISTER_LEN] = {0};
 	char rs2[REGISTER_LEN] = {0};
 	long imm_long = 0;
+	char symbol_name[NAME_LEN] = {0};
 	int32_t res = 0;
 	uint8_t rd_val = 0;
 	uint8_t rs1_val = 0;
@@ -612,10 +685,12 @@ assembler_error encode(const instruction *instr, const char *lineBuf, const char
 			}
 			break;
 		case B_TYPE:
-			if (sscanf(lineBuf, "%*s %4[^,], %4[^,], %li", rs1, rs2, &imm_long) != 3) {
+			if (sscanf(lineBuf, "%*s %4[^,], %4[^,], %s", rs1, rs2, symbol_name) != 3) {
 				log_msg(LOG_ERROR, "Failed to parse B-type: %s", lineBuf);
 				return ASSEMBLER_PARSE_ERROR;
 			}
+
+			imm_long = resolve_address(ctx, instr, symbol_name);
 
 			CHECK_IMM_AND_LAST_B(imm_long, INT13_MIN, INT13_MAX, lineBuf, "branch");
 
@@ -642,10 +717,12 @@ assembler_error encode(const instruction *instr, const char *lineBuf, const char
 			}
 			break;
 		case J_TYPE:
-			if (sscanf(lineBuf, "%*s %4[^,], %li", rd, &imm_long) != 2) {
+			if (sscanf(lineBuf, "%*s %4[^,], %63s", rd, symbol_name) != 2) {
 				log_msg(LOG_ERROR, "Failed to parse J-type: %s", lineBuf);
 				return ASSEMBLER_PARSE_ERROR;
 			}
+
+			imm_long = resolve_address(ctx, instr, symbol_name);
 
 			CHECK_IMM_AND_LAST_B(imm_long, INT21_MIN, INT21_MAX, lineBuf, "jump");
 
@@ -675,10 +752,11 @@ assembler_error encode(const instruction *instr, const char *lineBuf, const char
 	return ASSEMBLER_OK;
 }
 
-static assembler_error encode_pseudo_instr(pseudo_expansion expansion, int32_t *encoded, size_t *counter) {
+static assembler_error encode_pseudo_instr(assembler_ctx *ctx, pseudo_expansion expansion, int32_t *encoded,
+										   size_t *counter) {
 	assembler_error err = ASSEMBLER_OK;
 	for (size_t i = 0; i < expansion.count; i++) {
-		err = encode(expansion.instructions[i], expansion.lines[i], expansion.instructions[i]->name, &encoded[i]);
+		err = encode(ctx, expansion.instructions[i], expansion.lines[i], expansion.instructions[i]->name, &encoded[i]);
 		if (err != ASSEMBLER_OK) {
 			break;
 		}
@@ -696,7 +774,7 @@ static assembler_error handle_data_integer(uint8_t *data, char *directive, char 
 		step = 1;
 	} else if (strcmp(directive, ".half") == 0) {
 		step = 2;
-	} else {
+	} else if (strcmp(directive, ".word") == 0) {
 		step = 4;
 	}
 
@@ -828,6 +906,49 @@ static assembler_error parse_data_directive(uint8_t *data, const char *directive
 	}
 }
 
+static assembler_error handle_bss_allocation(uint8_t *bss, char *args, size_t *current_size, size_t capacity,
+											 bool is_zero) {
+	char *count_token = strtok(args, ",");
+	if (!count_token) {
+		log_msg(LOG_ERROR, "%s", is_zero ? "Missing size for .zero directive" : "Missing size for .space directive");
+		return ASSEMBLER_PARSE_ERROR;
+	}
+	size_t reserve = 0;
+	if (count_token[0] == '-') {
+		log_msg(LOG_ERROR, "Invalid negative number reserved: %s", count_token);
+		return ASSEMBLER_PARSE_ERROR;
+	}
+	if (sscanf(count_token, " %lu", &reserve) != 1 || reserve == 0) {
+		log_msg(LOG_ERROR, (is_zero ? "Invalid size for .zero directive: %s" : "Invalid size for .space directive: %s"),
+				count_token);
+		return ASSEMBLER_PARSE_ERROR;
+	}
+	if (*current_size + reserve > capacity) {
+		log_msg(LOG_ERROR, "BSS segment capacity exceeded (%zu bytes max)", capacity);
+		return ASSEMBLER_ERR;
+	}
+
+	// Write zero into bytes array
+	if (is_zero && bss != NULL) {
+		memset(&bss[*current_size], 0, reserve);
+	}
+	*current_size += reserve;
+
+	return ASSEMBLER_OK;
+}
+static assembler_error parse_bss_directive(uint8_t *data, const char *directive, char *args, size_t *current_size,
+										   size_t capacity) {
+	// Handle data types
+	if (strcmp(directive, ".space") == 0) {
+		return handle_bss_allocation(NULL, args, current_size, capacity, false);
+	} else if (strcmp(directive, ".zero") == 0) {
+		return handle_bss_allocation(data, args, current_size, capacity, true);
+	} else {
+		log_msg(LOG_ERROR, "Unknown or unsupported bss directive: %s", directive);
+		return ASSEMBLER_UNKNOWN_PSEUDO;
+	}
+}
+
 static assembler_error process_segment_data(assembler_ctx *ctx, char *line, size_t *data_offset) {
 	if (!ctx || !line) {
 		return ASSEMBLER_NULL_ERROR;
@@ -890,6 +1011,22 @@ static assembler_error process_segment_text(assembler_ctx *ctx, char *line, size
 		return ASSEMBLER_NULL_ERROR;
 	}
 
+	char first_token[LINE_BUF_LEN] = {0};
+	if (sscanf(line, "%255s", first_token) == 1) {
+		size_t len = strlen(first_token);
+		if (len > 0 && first_token[len - 1] == ':') {
+			line += len;
+			while (*line && isspace((unsigned char)*line)) {
+				line++;
+			}
+			if (*line == '\0' || *line == '#') {
+				return err; // Returns if the label is on its own line or followed by a comment
+			}
+
+			// Line points to an instruction on the same line
+		}
+	}
+
 	size_t counter = *text_offset;
 	int32_t encoded[2] = {0};
 
@@ -918,7 +1055,7 @@ static assembler_error process_segment_text(assembler_ctx *ctx, char *line, size
 			return err;
 		}
 
-		err = encode_pseudo_instr(expansion, encoded, &counter);
+		err = encode_pseudo_instr(ctx, expansion, encoded, &counter);
 		if (err != ASSEMBLER_OK) {
 			return err;
 		}
@@ -927,7 +1064,7 @@ static assembler_error process_segment_text(assembler_ctx *ctx, char *line, size
 	} else {
 		log_msg(LOG_INFO, "fetching instruction: %s (%c TYPE)", name, instr->type);
 
-		err = encode(instr, line, name, &encoded[0]);
+		err = encode(ctx, instr, line, name, &encoded[0]);
 		if (err != ASSEMBLER_OK) {
 			return err;
 		}
@@ -955,17 +1092,61 @@ static assembler_error process_segment_text(assembler_ctx *ctx, char *line, size
 	return err;
 }
 
-static assembler_error process_segment_bss(assembler_ctx *ctx, char *line) {
-	(void)ctx;
-	(void)line;
+static assembler_error process_segment_bss(assembler_ctx *ctx, char *line, size_t *bss_offset) {
+	if (!ctx || !line) {
+		return ASSEMBLER_NULL_ERROR;
+	}
 
-	// @TODO: write function body
+	if (!bss_offset) {
+		return ASSEMBLER_NULL_ERROR;
+	}
 
-	return ASSEMBLER_OK;
+	char *p = line;
+	while (*p && isspace((unsigned char)*p)) {
+		p++;
+	}
+
+	// Get the label if it exists (256 chars)
+	char first_token[LINE_BUF_LEN] = {0};
+	if (sscanf(p, "%255s", first_token) == 1) {
+		size_t len = strlen(first_token);
+		if (len > 0 && first_token[len - 1] == ':') {
+			// Label found
+			p += len;
+			while (*p && isspace((unsigned char)*p)) {
+				p++;
+			}
+		}
+	}
+
+	// Parse the directive
+	char directive[NAME_LEN] = {0};
+	if (sscanf(p, "%63s", directive) != 1) {
+		log_msg(LOG_ERROR, "Failed to parse bss directive: %s", p);
+		return ASSEMBLER_PARSE_ERROR;
+	}
+
+	// Get directive's arguments
+	char *args = p + strcspn(p, " \t");
+	while (*args && isspace((unsigned char)*args)) {
+		args++;
+	}
+
+	size_t current_size = *bss_offset;
+	size_t capacity = ctx->segments[SEGMENT_DATA].capacity;
+	uint8_t *data = ctx->segments[SEGMENT_DATA].data;
+
+	assembler_error err = parse_bss_directive(data, directive, args, &current_size, capacity);
+
+	if (err == ASSEMBLER_OK) {
+		*bss_offset = current_size;
+	}
+
+	return err;
 }
 
 static assembler_error process_assembly_line(assembler_ctx *ctx, char *segment_name, char *line, size_t *text_offset,
-											 size_t *data_offset) {
+											 size_t *data_offset, size_t *bss_offset) {
 	if (!segment_name || segment_name[0] == '\0' || strcmp(segment_name, "text") == 0) {
 		// Process text segment if the segment is not provided
 		return process_segment_text(ctx, line, text_offset);
@@ -976,7 +1157,7 @@ static assembler_error process_assembly_line(assembler_ctx *ctx, char *segment_n
 	}
 
 	if (strcmp(segment_name, "bss") == 0) {
-		return process_segment_bss(ctx, line);
+		return process_segment_bss(ctx, line, bss_offset);
 	}
 
 	log_msg(LOG_ERROR, "Unknown segment name: %s", segment_name);
@@ -993,6 +1174,7 @@ assembler_error assemble_file(const char *filename, assembler_ctx *ctx) {
 	char segment[LINE_BUF_LEN] = {0};
 	size_t text_offset = 0;
 	size_t data_offset = 0;
+	size_t bss_offset = 0;
 
 	FILE *fp = fopen(filename, "r");
 	if (!fp) {
@@ -1013,7 +1195,7 @@ assembler_error assemble_file(const char *filename, assembler_ctx *ctx) {
 			continue;
 		}
 
-		err = process_assembly_line(ctx, segment, line, &text_offset, &data_offset);
+		err = process_assembly_line(ctx, segment, line, &text_offset, &data_offset, &bss_offset);
 		if (err != ASSEMBLER_OK) {
 			break;
 		}
@@ -1021,6 +1203,7 @@ assembler_error assemble_file(const char *filename, assembler_ctx *ctx) {
 
 	ctx->segments[SEGMENT_TEXT].size = text_offset;
 	ctx->segments[SEGMENT_DATA].size = data_offset;
+	ctx->segments[SEGMENT_BSS].size = bss_offset;
 
 	fclose(fp);
 
@@ -1040,6 +1223,7 @@ assembler_error scan_labels(const char *filename, assembler_ctx *ctx) {
 	// Starts from zero, we don't know how big the segments will be
 	uint32_t data_offset = 0;
 	uint32_t text_offset = 0;
+	uint32_t bss_offset = 0;
 
 	char line[LINE_BUF_LEN];
 	char label[LABEL_LEN];
@@ -1079,6 +1263,8 @@ assembler_error scan_labels(const char *filename, assembler_ctx *ctx) {
 					addr = text_offset;
 				} else if (strcmp(segment, "data") == 0) {
 					addr = data_offset;
+				} else if (strcmp(segment, "bss") == 0) {
+					addr = bss_offset;
 				} else {
 					log_msg(LOG_ERROR, "Unknown segment name while scanning labels: %s", segment);
 					fclose(fp);
@@ -1100,8 +1286,8 @@ assembler_error scan_labels(const char *filename, assembler_ctx *ctx) {
 					p++;
 				}
 
-				// End of the line
-				if (*p == '\0') {
+				// End of the line or comment on the same line
+				if (*p == '\0' || *p == '#') {
 					continue;
 				}
 			}
@@ -1138,7 +1324,11 @@ assembler_error scan_labels(const char *filename, assembler_ctx *ctx) {
 		} else if (strcmp(segment, "data") == 0 || strcmp(segment, "bss") == 0) {
 			char directive[NAME_LEN] = {0};
 			if (sscanf(p, " %63s", directive) != 1) {
-				log_msg(LOG_ERROR, "Failed to parse data directive: %s", p);
+				if (strcmp(segment, "data") == 0) {
+					log_msg(LOG_ERROR, "Failed to parse data directive: %s", p);
+				} else {
+					log_msg(LOG_ERROR, "Failed to parse bss directive: %s", p);
+				}
 				fclose(fp);
 				return ASSEMBLER_PARSE_ERROR;
 			}
@@ -1151,17 +1341,28 @@ assembler_error scan_labels(const char *filename, assembler_ctx *ctx) {
 			snprintf(args_copy, sizeof(args_copy), "%s", args_ptr);
 
 			uint8_t temp_data[DATA_SIZE];
-			size_t cur_size = data_offset;
 			size_t capacity = DATA_SIZE;
+			size_t cur_size = 0;
+			assembler_error derr = ASSEMBLER_OK;
 
-			assembler_error derr = parse_data_directive(temp_data, directive, args_copy, p, &cur_size, capacity);
+			if (strcmp(segment, "data") == 0) {
+				derr = parse_data_directive(temp_data, directive, args_copy, p, &cur_size, capacity);
+				cur_size = data_offset;
+			} else if (strcmp(segment, "bss") == 0) {
+				derr = parse_bss_directive(temp_data, directive, args_copy, &cur_size, capacity);
+				cur_size = bss_offset;
+			}
 
 			if (derr != ASSEMBLER_OK) {
 				fclose(fp);
 				return derr;
 			}
 
-			data_offset = (uint32_t)cur_size;
+			if (strcmp(segment, "data") == 0) {
+				data_offset = (uint32_t)cur_size;
+			} else {
+				bss_offset = (uint32_t)cur_size;
+			}
 		} else {
 			log_msg(LOG_ERROR, "Unknown segment name while scanning: %s", segment);
 			fclose(fp);
@@ -1171,6 +1372,7 @@ assembler_error scan_labels(const char *filename, assembler_ctx *ctx) {
 
 	ctx->segments[SEGMENT_TEXT].size = text_offset;
 	ctx->segments[SEGMENT_DATA].size = data_offset;
+	ctx->segments[SEGMENT_BSS].size = bss_offset;
 
 	fclose(fp);
 
